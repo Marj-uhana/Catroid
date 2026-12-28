@@ -580,6 +580,10 @@ public class StageListener implements ApplicationListener {
 
 			SoundManager.getInstance().clear();
 			gamepadInput.reset();
+			// A restart does not disconnect, so the previous run's message would remain.
+			if (mqttManager != null) {
+				mqttManager.clearLastMessage();
+			}
 
 			physicsWorld = scene.resetPhysicsWorld();
 

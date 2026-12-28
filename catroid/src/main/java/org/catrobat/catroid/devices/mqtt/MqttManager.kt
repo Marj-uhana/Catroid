@@ -44,6 +44,7 @@ class MqttManager(
     private val publishExecutor: Executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "MqttPublish").apply { isDaemon = true }
     },
+    private val clock: () -> Long = System::currentTimeMillis,
     private val teardownExecutor: Executor = Executor { runnable ->
         Thread(runnable, "MqttDisconnect").apply { isDaemon = true }.start()
     }
@@ -95,6 +96,14 @@ class MqttManager(
     internal val pendingMessageCount: Int get() = incomingMessages.size
 
     internal val pendingPublishCount: Int get() = outgoingMessages.size
+
+    @Volatile
+    var lastMessage: LastMqttMessage? = null
+        private set
+
+    fun clearLastMessage() {
+        lastMessage = null
+    }
 
     // Must run on the render thread: this is where scripts and variables are touched.
     fun dispatchPendingMessages() {

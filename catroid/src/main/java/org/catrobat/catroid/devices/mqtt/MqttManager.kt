@@ -242,13 +242,15 @@ class MqttManager(
     private fun tryConnect(config: MqttConnectionConfig): Boolean {
         val brokerUrl = buildServerUri(config.host, config.port, config.useTls)
         val resolvedClientId = config.clientId.ifBlank { MqttClient.generateClientId() }
+        val generation = currentGeneration()
         return try {
             val client = clientFactory.create(brokerUrl, resolvedClientId).also { mqttClient = it }
-            client.setCallback(callback)
+            client.setCallback(callbackFor(generation))
             client.connect(buildConnectOptions(config.username, config.password))
             val connected = client.isConnected
             Log.d(TAG, "Connect result for clientId=$resolvedClientId at $brokerUrl: connected=$connected")
-            if (connected && !sessionOpen) {
+            // The next stage may already have reopened the session, so sessionOpen is not enough.
+            if (connected && (!sessionOpen || generation != currentGeneration())) {
                 Log.d(TAG, "Session ended during connect, discarding the new client")
                 closeQuietly(client)
                 mqttClient = null
@@ -544,19 +546,22 @@ class MqttManager(
         }, delay, TimeUnit.MILLISECONDS)
     }
 
-    private val callback = object : MqttCallback {
+    // One per client: teardown is asynchronous, so a client can still report after the
+    // next session has opened.
+    private fun callbackFor(generation: Int) = object : MqttCallback {
         override fun connectionLost(cause: Throwable?) {
             Log.e(TAG, "Connection lost: ${cause?.message}")
             // Clean session: the broker has forgotten these. desiredSubscriptions still
             // knows what to restore.
-            subscriptions.clear()
-            scheduleReconnect()
+            if (inSession(generation) { subscriptions.clear() }) {
+                scheduleReconnect()
+            } else {
+                Log.d(TAG, "Client belongs to an ended session, not reconnecting")
+            }
         }
         override fun messageArrived(topic: String, message: MqttMessage) {
             val received = ReceivedMqttMessage(topic, String(message.payload, Charsets.UTF_8))
-            synchronized(sessionLock) {
-                if (sessionOpen) incomingMessages.enqueue(received)
-            }
+            inSession(generation) { incomingMessages.enqueue(received) }
         }
         override fun deliveryComplete(token: IMqttDeliveryToken?) = Unit
     }

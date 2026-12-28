@@ -59,8 +59,11 @@ internal class FakeMqttClient : MqttClientInterface {
 
     override val isConnected get() = connected
 
+    var onConnect: (() -> Unit)? = null
+
     override fun connect(options: MqttConnectOptions) {
         if (throwOnConnect) throw MqttException(0)
+        onConnect?.invoke()
         connectCalled = true
         connected = true
     }

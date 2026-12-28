@@ -107,7 +107,21 @@ class MqttManager(
 
     // Must run on the render thread: this is where scripts and variables are touched.
     fun dispatchPendingMessages() {
-        incomingMessages.drain().forEach { dispatchMessage(it.topic, it.payload) }
+        val (generation, messages) = synchronized(sessionLock) {
+            sessionGeneration to incomingMessages.drain()
+        }
+        for (message in messages) {
+            // A listener may end the session, the rest of the batch belongs to it.
+            if (!inSession(generation) { recordLastMessage(message) }) return
+            dispatchMessage(message.topic, message.payload)
+        }
+    }
+
+    private fun recordLastMessage(message: ReceivedMqttMessage) {
+        // Internal multiplayer traffic is not something the project received itself.
+        if (!message.topic.startsWith("${MqttMultiplayerTransport.TOPIC_ROOT}/")) {
+            lastMessage = LastMqttMessage(message.topic, message.payload, clock())
+        }
     }
 
     private val listeners = ConcurrentHashMap<String, CopyOnWriteArraySet<MqttListener>>()
@@ -454,8 +468,9 @@ class MqttManager(
             subscriptions.clear()
             desiredSubscriptions.clear()
             outgoingMessages.clear()
+            incomingMessages.clear()
+            lastMessage = null
         }
-        incomingMessages.clear()
 
         val client = clientRef.getAndSet(null) ?: return
 
@@ -538,9 +553,10 @@ class MqttManager(
             scheduleReconnect()
         }
         override fun messageArrived(topic: String, message: MqttMessage) {
-            incomingMessages.enqueue(
-                ReceivedMqttMessage(topic, String(message.payload, Charsets.UTF_8))
-            )
+            val received = ReceivedMqttMessage(topic, String(message.payload, Charsets.UTF_8))
+            synchronized(sessionLock) {
+                if (sessionOpen) incomingMessages.enqueue(received)
+            }
         }
         override fun deliveryComplete(token: IMqttDeliveryToken?) = Unit
     }

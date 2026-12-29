@@ -283,6 +283,10 @@ public final class SensorHandler implements SensorEventListener, SensorCustomEve
 		if (gamepadStickValue != null) {
 			return gamepadStickValue;
 		}
+		Object mqttValue = MqttSensors.mqttSensorValue(sensor);
+		if (mqttValue != null) {
+			return mqttValue;
+		}
 		if (instance.sensorManager == null) {
 			return 0d;
 		}

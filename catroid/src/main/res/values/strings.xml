@@ -2056,6 +2056,10 @@ needs read and write access to it. You can always change permissions through you
     <string formatted="false" name="formula_editor_phiro_sensor_bottom_right">phiro bottom right sensor</string>
     <string formatted="false" name="formula_editor_nfc_tag_id">nfc tag id</string>
     <string formatted="false" name="formula_editor_nfc_tag_message">nfc tag message</string>
+    <string formatted="false" name="formula_editor_sensor_mqtt_connected">mqtt connected</string>
+    <string formatted="false" name="formula_editor_sensor_mqtt_last_topic">last mqtt topic</string>
+    <string formatted="false" name="formula_editor_sensor_mqtt_last_message">last mqtt message</string>
+    <string formatted="false" name="formula_editor_sensor_mqtt_last_message_time">last mqtt message time</string>
     <string formatted="false" name="formula_editor_object_x">position x</string>
     <string formatted="false" name="formula_editor_object_y">position y</string>
     <string formatted="false" name="formula_editor_object_transparency">transparency</string>

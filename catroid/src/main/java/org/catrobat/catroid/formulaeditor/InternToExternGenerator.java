@@ -272,6 +272,10 @@ public class InternToExternGenerator {
 		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.PHIRO_BOTTOM_RIGHT.name(), R.string.formula_editor_phiro_sensor_bottom_right);
 		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.NFC_TAG_ID.name(), R.string.formula_editor_nfc_tag_id);
 		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.NFC_TAG_MESSAGE.name(), R.string.formula_editor_nfc_tag_message);
+		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.MQTT_CONNECTED.name(), R.string.formula_editor_sensor_mqtt_connected);
+		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.MQTT_LAST_TOPIC.name(), R.string.formula_editor_sensor_mqtt_last_topic);
+		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.MQTT_LAST_MESSAGE.name(), R.string.formula_editor_sensor_mqtt_last_message);
+		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.MQTT_LAST_MESSAGE_TIME.name(), R.string.formula_editor_sensor_mqtt_last_message_time);
 		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.LOUDNESS.name(), R.string.formula_editor_sensor_loudness);
 		INTERN_EXTERN_LANGUAGE_CONVERTER_MAP.put(Sensors.STAGE_WIDTH.name(),
 				R.string.formula_editor_sensor_stage_width);

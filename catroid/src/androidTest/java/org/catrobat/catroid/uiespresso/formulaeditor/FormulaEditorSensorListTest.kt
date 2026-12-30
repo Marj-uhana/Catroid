@@ -223,6 +223,7 @@ class FormulaEditorSensorListTest(
             paramsData.addAll(listOfDrone)
             paramsData.addAll(listOfRaspberry)
             paramsData.addAll(listOfNFC)
+            paramsData.addAll(listOfMQTT)
             paramsData.addAll(listOfCast)
             paramsData.addAll(listOfSpeech)
             paramsData.addAll(listOfFaceDetection)
@@ -373,6 +374,16 @@ class FormulaEditorSensorListTest(
                 "", str(R.string.formula_editor_device_nfc)
             ),
             listOf(str(R.string.formula_editor_nfc_tag_message), "", "")
+        )
+
+        private val listOfMQTT = listOf(
+            listOf(
+                str(R.string.formula_editor_sensor_mqtt_connected),
+                "", str(R.string.formula_editor_device_mqtt)
+            ),
+            listOf(str(R.string.formula_editor_sensor_mqtt_last_topic), "", ""),
+            listOf(str(R.string.formula_editor_sensor_mqtt_last_message), "", ""),
+            listOf(str(R.string.formula_editor_sensor_mqtt_last_message_time), "", "")
         )
 
         private val listOfCast = listOf(
@@ -828,6 +839,7 @@ class FormulaEditorSensorListTest(
             SettingsFragment.SETTINGS_SHOW_ARDUINO_BRICKS,
             SettingsFragment.SETTINGS_SHOW_PHIRO_BRICKS_CHECKBOX_PREFERENCE,
             SettingsFragment.SETTINGS_SHOW_NFC_BRICKS,
+            SettingsFragment.SETTINGS_SHOW_MQTT_BRICKS,
             SettingsFragment.SETTINGS_MINDSTORMS_NXT_BRICKS_CHECKBOX_PREFERENCE,
             SettingsFragment.SETTINGS_MINDSTORMS_EV3_BRICKS_CHECKBOX_PREFERENCE,
             SettingsFragment.SETTINGS_SHOW_PARROT_AR_DRONE_BRICKS,

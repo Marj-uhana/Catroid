@@ -24,10 +24,14 @@
 package org.catrobat.catroid.test.formulaeditor
 
 import org.catrobat.catroid.R
+import org.catrobat.catroid.formulaeditor.InternFormulaKeyboardAdapter
 import org.catrobat.catroid.formulaeditor.InternToExternGenerator
+import org.catrobat.catroid.formulaeditor.InternTokenType
 import org.catrobat.catroid.formulaeditor.Sensors
+import org.catrobat.catroid.formulaeditor.findMqttSensor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -62,6 +66,28 @@ class MqttSensorsTest {
         SENSOR_NAME_RES_IDS.forEach { (sensor, resId) ->
             assertEquals(sensor.name, resId, InternToExternGenerator.getMappedString(sensor.name))
         }
+    }
+
+    @Test
+    fun `keyboard adapter inserts the sensor of each sensor name resource`() {
+        val adapter = InternFormulaKeyboardAdapter()
+
+        SENSOR_NAME_RES_IDS.forEach { (sensor, resId) ->
+            val tokens = adapter.createInternTokenListByResourceId(resId, "")
+
+            assertEquals(sensor.name, 1, tokens.size)
+            assertEquals(InternTokenType.SENSOR, tokens.single().internTokenType)
+            assertEquals(sensor.name, tokens.single().tokenStringValue)
+        }
+    }
+
+    @Test
+    fun `other resources resolve to no MQTT sensor`() {
+        listOf(
+            R.string.formula_editor_sensor_user_language,
+            R.string.formula_editor_nfc_tag_id,
+            0
+        ).forEach { resId -> assertNull(findMqttSensor(resId)) }
     }
 
     private companion object {

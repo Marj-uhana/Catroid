@@ -25,11 +25,29 @@
 
 package org.catrobat.catroid.formulaeditor
 
+import androidx.annotation.StringRes
+import org.catrobat.catroid.R
 import org.catrobat.catroid.devices.mqtt.MqttManager
 import org.catrobat.catroid.formulaeditor.common.Conversions
 import org.koin.java.KoinJavaComponent.get
 
 private const val MILLIS_PER_SECOND = 1000L
+
+private val nameResIdsBySensor: Map<Sensors, Int> = linkedMapOf(
+    Sensors.MQTT_CONNECTED to R.string.formula_editor_sensor_mqtt_connected,
+    Sensors.MQTT_LAST_TOPIC to R.string.formula_editor_sensor_mqtt_last_topic,
+    Sensors.MQTT_LAST_MESSAGE to R.string.formula_editor_sensor_mqtt_last_message,
+    Sensors.MQTT_LAST_MESSAGE_TIME to R.string.formula_editor_sensor_mqtt_last_message_time
+)
+
+private val sensorsByNameResId: Map<Int, Sensors> =
+    nameResIdsBySensor.entries.associate { (sensor, nameResId) -> nameResId to sensor }
+
+/** The name string resources of the MQTT sensors, in the order in which the formula editor offers them. */
+val mqttSensorNameResIds: List<Int> = nameResIdsBySensor.values.toList()
+
+/** Returns the MQTT sensor whose name is the string resource [sensorNameResId], or `null`. */
+fun findMqttSensor(@StringRes sensorNameResId: Int): Sensors? = sensorsByNameResId[sensorNameResId]
 
 /**
  * Returns the value of the MQTT sensor [sensor], or `null` if [sensor] is no MQTT sensor.

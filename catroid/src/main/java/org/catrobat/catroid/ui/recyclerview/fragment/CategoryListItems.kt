@@ -29,6 +29,7 @@ import org.catrobat.catroid.R
 import org.catrobat.catroid.formulaeditor.SensorHandler
 import org.catrobat.catroid.formulaeditor.gamepadStickSensorNameResId
 import org.catrobat.catroid.formulaeditor.gamepadStickSensors
+import org.catrobat.catroid.formulaeditor.mqttSensorNameResIds
 import org.catrobat.catroid.formulaeditor.sensorNameResId
 import org.catrobat.catroid.gamepad.GamepadButton
 import org.catrobat.catroid.ui.recyclerview.adapter.CategoryListRVAdapter
@@ -89,6 +90,7 @@ class CategoryListItems {
         addAll(getDroneSensorItems(activity))
         addAll(getRaspberrySensorItems(activity))
         addAll(getNfcItems(activity))
+        addAll(getMqttSensorItems(activity))
         addAll(getCastGamepadSensorItems(activity))
         addAll(getSpeechRecognitionItems(activity))
         addAll(getFaceSensorItems(activity))
@@ -218,6 +220,17 @@ class CategoryListItems {
             addHeader(
                 toCategoryListItems(activity, SENSORS_NFC),
                 activity.getString(R.string.formula_editor_device_nfc)
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    private fun getMqttSensorItems(activity: Activity): List<CategoryListRVAdapter.CategoryListItem> {
+        return if (SettingsFragment.isMqttSharedPreferenceEnabled(activity.applicationContext)) {
+            addHeader(
+                toCategoryListItems(activity, mqttSensorNameResIds),
+                activity.getString(R.string.formula_editor_device_mqtt)
             )
         } else {
             emptyList()

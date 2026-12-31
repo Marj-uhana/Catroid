@@ -31,8 +31,8 @@ import org.junit.runners.Parameterized
 
 /**
  * The resource a sensor needs decides what the stage starts and which AI
- * setting a loaded project switches on, so each sensor must map to its own
- * detection and nothing else.
+ * setting a loaded project switches on, so each sensor must map to the
+ * resource it needs and nothing else.
  */
 @RunWith(Parameterized::class)
 class FormulaElementResourcesTest(
@@ -59,7 +59,11 @@ class FormulaElementResourcesTest(
             arrayOf(Sensors.TEXT_BLOCK_Y, Brick.TEXT_DETECTION),
             arrayOf(Sensors.TEXT_BLOCK_SIZE, Brick.TEXT_DETECTION),
             arrayOf(Sensors.TEXT_BLOCK_FROM_CAMERA, Brick.TEXT_DETECTION),
-            arrayOf(Sensors.TEXT_BLOCK_LANGUAGE_FROM_CAMERA, Brick.TEXT_DETECTION)
+            arrayOf(Sensors.TEXT_BLOCK_LANGUAGE_FROM_CAMERA, Brick.TEXT_DETECTION),
+            arrayOf(Sensors.MQTT_CONNECTED, Brick.MQTT_CONNECTION),
+            arrayOf(Sensors.MQTT_LAST_TOPIC, Brick.MQTT_CONNECTION),
+            arrayOf(Sensors.MQTT_LAST_MESSAGE, Brick.MQTT_CONNECTION),
+            arrayOf(Sensors.MQTT_LAST_MESSAGE_TIME, Brick.MQTT_CONNECTION)
         )
     }
 }

@@ -201,6 +201,11 @@ object FormulaElementResources {
             Sensors.GAMEPAD_UP_PRESSED,
             Sensors.GAMEPAD_LEFT_PRESSED,
             Sensors.GAMEPAD_RIGHT_PRESSED -> Brick.CAST_REQUIRED
+
+            Sensors.MQTT_CONNECTED,
+            Sensors.MQTT_LAST_TOPIC,
+            Sensors.MQTT_LAST_MESSAGE,
+            Sensors.MQTT_LAST_MESSAGE_TIME -> Brick.MQTT_CONNECTION
             else -> return
         }.let { resources.add(it) }
     }

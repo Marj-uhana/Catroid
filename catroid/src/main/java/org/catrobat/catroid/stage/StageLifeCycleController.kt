@@ -44,6 +44,8 @@ import org.catrobat.catroid.content.Sprite
 import org.catrobat.catroid.content.actions.FaceNameTrainAction
 import org.catrobat.catroid.content.bricks.Brick
 import org.catrobat.catroid.devices.mindstorms.MindstormsException
+import org.catrobat.catroid.devices.mqtt.MqttManager
+import org.catrobat.catroid.devices.mqtt.MqttMultiplayerTransport
 import org.catrobat.catroid.devices.raspberrypi.RaspberryPiService
 import org.catrobat.catroid.formulaeditor.SensorHandler
 import org.catrobat.catroid.formulaeditor.UserDataWrapper
@@ -264,10 +266,11 @@ object StageLifeCycleController {
     }
 
     /**
-     * All stages share the connected Bluetooth devices and one Raspberry Pi connection, which a stage that a brick
-     * finishes keeps open until it is destroyed. A newer stage takes over what its project uses: it starts all
-     * connected Bluetooth devices and connects the Raspberry Pi for itself. It does neither before it has its
-     * permissions, so until then everything still belongs to the replaced stage.
+     * All stages share the connected Bluetooth devices, one Raspberry Pi connection and one MQTT connection, which
+     * a stage that a brick finishes keeps open until it is destroyed. A newer stage takes over what its project
+     * uses: it starts all connected Bluetooth devices and connects the Raspberry Pi and the MQTT broker for itself.
+     * It does none of that before it has its permissions, so until then everything still belongs to the replaced
+     * stage.
      */
     private fun releaseSharedDevicesUnlessNewerStageUsesThem(replacedStage: StageActivity) {
         val newerProjectResources = ProjectManager.getInstance()?.currentProject?.requiredResources
@@ -278,6 +281,10 @@ object StageLifeCycleController {
         }
         if (Brick.SOCKET_RASPI !in resourcesInUse) {
             RaspberryPiService.getInstance().disconnect()
+        }
+        if (Brick.MQTT_CONNECTION !in resourcesInUse) {
+            get(MqttManager::class.java).disconnect()
+            get(MqttMultiplayerTransport::class.java).stop()
         }
     }
 

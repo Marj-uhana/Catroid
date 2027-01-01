@@ -35,9 +35,14 @@ import org.catrobat.catroid.content.Scene
 import org.catrobat.catroid.content.Sprite
 import org.catrobat.catroid.content.actions.FaceNameTrainAction
 import org.catrobat.catroid.content.bricks.Brick
+import org.catrobat.catroid.devices.mqtt.MqttManager
+import org.catrobat.catroid.devices.mqtt.MqttMultiplayerTransport
 import org.catrobat.catroid.devices.raspberrypi.RPiSocketConnection
 import org.catrobat.catroid.devices.raspberrypi.RaspberryPiService
 import org.catrobat.catroid.embroidery.RunningStitchType
+import org.catrobat.catroid.test.mqtt.FakeMqttClient
+import org.catrobat.catroid.test.mqtt.FakeMqttClientFactory
+import org.catrobat.catroid.test.mqtt.TEST_CONFIG
 import org.catrobat.catroid.ui.runtimepermissions.RequiresPermissionTask
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,6 +53,9 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.Mockito.mock
@@ -60,11 +68,23 @@ import java.lang.ref.WeakReference
 
 class StageLifeCycleControllerTest {
 
+    private val mqttManager = MqttManager(FakeMqttClientFactory(FakeMqttClient()), { it.run() }) { it.run() }
+    private val mqttTransport = MqttMultiplayerTransport(mqttManager)
+
     @Before
     fun setUp() {
         // Other tests may leave a stage behind, which would count as a newer, running stage here.
         StageActivity.activeStageActivity = null
         FaceNameTrainAction.resetStateForTest(null)
+        stopKoin()
+        startKoin {
+            modules(
+                module {
+                    single { mqttManager }
+                    single { mqttTransport }
+                }
+            )
+        }
     }
 
     @After
@@ -73,6 +93,8 @@ class StageLifeCycleControllerTest {
         StageActivity.stageListener = null
         StageActivity.activeStageActivity = null
         FaceNameTrainAction.resetStateForTest(null)
+        mqttManager.disconnect()
+        stopKoin()
     }
 
     @Test
@@ -325,6 +347,36 @@ class StageLifeCycleControllerTest {
 
         assertSame(newerStage, StageActivity.activeStageActivity?.get())
         verify(bluetoothDeviceService).destroy()
+    }
+
+    @Test
+    fun testStageDestroyAfterNewerStageStartedDisconnectsMqttTheNewerStageDoesNotUse() {
+        val leftStage = mock(StageActivity::class.java)
+        StageActivity.activeStageActivity = WeakReference(mock(StageActivity::class.java))
+        startMqtt()
+
+        destroyWithNewerStageProject(leftStage, Brick.ResourcesSet())
+
+        assertFalse(mqttManager.isConnected)
+        assertFalse(mqttTransport.isStarted)
+    }
+
+    @Test
+    fun testStageDestroyAfterNewerStageStartedKeepsTheMqttConnectionOfTheNewerStage() {
+        val leftStage = mock(StageActivity::class.java)
+        StageActivity.activeStageActivity = WeakReference(mock(StageActivity::class.java))
+        startMqtt()
+        val newerStageResources = Brick.ResourcesSet().apply { add(Brick.MQTT_CONNECTION) }
+
+        destroyWithNewerStageProject(leftStage, newerStageResources)
+
+        assertTrue(mqttManager.isConnected)
+        assertTrue(mqttTransport.isStarted)
+    }
+
+    private fun startMqtt() {
+        mqttManager.connect(TEST_CONFIG)
+        mqttTransport.start(TEST_CONFIG, "room", "me") { _, _ -> }
     }
 
     /** Destroys [stage] while the current project, the one of the newer stage, needs [requiredResources]. */

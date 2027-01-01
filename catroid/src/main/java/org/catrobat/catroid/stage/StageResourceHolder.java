@@ -568,6 +568,10 @@ public class StageResourceHolder implements GatherCollisionInformationTask.OnPol
 				startMqttMultiplayer(project, config);
 			}
 			stageActivity.runOnUiThread(() -> {
+				// The user may have left while connecting. A dialog on that stage would crash the app.
+				if (stageActivity.isFinishing() || stageActivity.isDestroyed()) {
+					return;
+				}
 				if (connected) {
 					resourceInitialized();
 				} else {

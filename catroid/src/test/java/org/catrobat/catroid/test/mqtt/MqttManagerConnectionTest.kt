@@ -191,6 +191,11 @@ class MqttManagerConnectionTest {
     }
 
     @Test
+    fun testBuildConnectOptionsUsesAShortKeepAlive() {
+        assertEquals(10, manager.buildConnectOptions("", "").keepAliveInterval)
+    }
+
+    @Test
     fun testBuildConnectOptionsSetsUsernameAndPasswordWhenProvided() {
         val options = manager.buildConnectOptions("user", "pass")
         assertEquals("user", options.userName)

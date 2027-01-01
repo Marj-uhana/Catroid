@@ -190,6 +190,8 @@ class MqttManager(
         private const val TCP_SCHEME = "tcp"
         private const val SSL_SCHEME = "ssl"
         private const val CONNECTION_TIMEOUT = 5
+        // Paho's 60 s leaves a silently lost network unnoticed for about two minutes.
+        private const val KEEP_ALIVE_SECONDS = 10
         private const val MIN_QOS = 0
         private const val MAX_QOS = 2
         const val DEFAULT_QOS = 0
@@ -512,6 +514,7 @@ class MqttManager(
     internal fun buildConnectOptions(username: String, password: String) = MqttConnectOptions().apply {
         isCleanSession = true
         connectionTimeout = CONNECTION_TIMEOUT
+        keepAliveInterval = KEEP_ALIVE_SECONDS
         if (username.isNotBlank()) {
             this.userName = username
             this.password = password.toCharArray()

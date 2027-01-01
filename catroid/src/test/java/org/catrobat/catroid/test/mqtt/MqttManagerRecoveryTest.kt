@@ -31,9 +31,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.mock
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 
 class MqttManagerRecoveryTest {
 
@@ -41,7 +38,6 @@ class MqttManagerRecoveryTest {
     private lateinit var fakeFactory: FakeMqttClientFactory
     private lateinit var manager: MqttManager
 
-    // Captures the scheduled reconnects, so no test waits for a backoff delay.
     private val scheduler = CapturingScheduler()
 
     private val defaultConfig = MqttConnectionConfig("broker.local", 1883, "client", "", "", false)
@@ -144,17 +140,5 @@ class MqttManagerRecoveryTest {
         assertEquals(0, manager.activeSubscriptions.size)
         assertEquals(0, manager.registeredTopics.size)
         assertFalse(manager.isConnected)
-    }
-
-    private class CapturingScheduler :
-        ScheduledExecutorService by mock(ScheduledExecutorService::class.java) {
-        val tasks = mutableListOf<Runnable>()
-        val delays = mutableListOf<Long>()
-
-        override fun schedule(command: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> {
-            tasks.add(command)
-            delays.add(unit.toMillis(delay))
-            return mock(ScheduledFuture::class.java)
-        }
     }
 }

@@ -31,6 +31,10 @@ import org.eclipse.paho.client.mqttv3.MqttCallback
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions
 import org.eclipse.paho.client.mqttv3.MqttException
 import org.eclipse.paho.client.mqttv3.MqttMessage
+import org.mockito.Mockito.mock
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 internal val TEST_CONFIG = MqttConnectionConfig("localhost", 1883, "client-1", "", "", false)
 
@@ -157,6 +161,19 @@ internal class FakeMqttClientFactory(private val client: FakeMqttClient) : MqttC
         lastBrokerUrl = brokerUrl
         lastClientId = clientId
         return client
+    }
+}
+
+// Captures the scheduled reconnects, so no test waits for a backoff delay.
+internal class CapturingScheduler :
+    ScheduledExecutorService by mock(ScheduledExecutorService::class.java) {
+    val tasks = mutableListOf<Runnable>()
+    val delays = mutableListOf<Long>()
+
+    override fun schedule(command: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> {
+        tasks.add(command)
+        delays.add(unit.toMillis(delay))
+        return mock(ScheduledFuture::class.java)
     }
 }
 

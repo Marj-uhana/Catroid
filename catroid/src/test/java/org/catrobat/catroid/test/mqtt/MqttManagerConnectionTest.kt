@@ -25,6 +25,7 @@ package org.catrobat.catroid.test.mqtt
 
 import org.catrobat.catroid.devices.mqtt.MqttConnectionConfig
 import org.catrobat.catroid.devices.mqtt.MqttManager
+import org.eclipse.paho.client.mqttv3.MqttException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,6 +83,36 @@ class MqttManagerConnectionTest {
     fun testCloseIsCalledOnClientWhenConnectThrows() {
         fakeClient.throwOnConnect = true
         manager.connect(defaultConfig)
+        assertTrue(fakeClient.closeCalled)
+    }
+
+    @Test
+    fun testFailedConnectDisconnectsAndClosesTheClient() {
+        fakeClient.throwOnConnect = true
+        manager.connect(defaultConfig)
+        assertTrue(fakeClient.disconnectCalled)
+        assertTrue(fakeClient.closeCalled)
+    }
+
+    @Test
+    fun testConnectFailingAfterDisconnectStillClosesTheClient() {
+        fakeClient.onConnect = {
+            manager.disconnect()
+            // Paho refuses to close a client that is still connecting, so that close is lost.
+            fakeClient.closeCalled = false
+            throw MqttException(0)
+        }
+
+        assertFalse(manager.connect(defaultConfig))
+
+        assertTrue(fakeClient.closeCalled)
+    }
+
+    @Test
+    fun testClientIsClosedEvenIfDisconnectThrows() {
+        manager.connect(defaultConfig)
+        fakeClient.throwOnDisconnect = true
+        manager.disconnect()
         assertTrue(fakeClient.closeCalled)
     }
 

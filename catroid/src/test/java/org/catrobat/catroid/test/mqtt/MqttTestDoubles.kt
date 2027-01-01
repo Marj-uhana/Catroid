@@ -41,6 +41,7 @@ internal class FakeMqttClient : MqttClientInterface {
     var closeCalled = false
     var callbackSet = false
     var throwOnConnect = false
+    var throwOnDisconnect = false
     var publishCalled = false
     var throwOnPublish = false
     var lastPublishTopic: String? = null
@@ -103,6 +104,7 @@ internal class FakeMqttClient : MqttClientInterface {
     override fun disconnect() {
         onDisconnect?.invoke()
         disconnectCalled = true
+        if (throwOnDisconnect) throw MqttException(0)
         connected = false
     }
 

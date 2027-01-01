@@ -113,6 +113,7 @@ class MqttManagerStaleClientTest {
         }
 
         assertFalse(manager.connect(TEST_CONFIG))
+        pendingTeardowns.forEach { it.run() }
 
         assertTrue(firstClient.closeCalled)
         assertFalse(manager.isConnected)

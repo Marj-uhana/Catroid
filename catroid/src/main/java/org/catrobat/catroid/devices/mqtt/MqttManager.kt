@@ -248,8 +248,12 @@ class MqttManager(
     private fun tryConnect(config: MqttConnectionConfig, generation: Int): Boolean {
         val brokerUrl = buildServerUri(config.host, config.port, config.useTls)
         val resolvedClientId = config.clientId.ifBlank { MqttClient.generateClientId() }
+        // Kept here as well: disconnect() may clear mqttClient while this is still connecting.
+        var createdClient: MqttClientInterface? = null
         return try {
-            val client = clientFactory.create(brokerUrl, resolvedClientId).also { mqttClient = it }
+            val client = clientFactory.create(brokerUrl, resolvedClientId)
+            createdClient = client
+            mqttClient = client
             client.setCallback(callbackFor(generation))
             client.connect(buildConnectOptions(config.username, config.password))
             val connected = client.isConnected
@@ -257,7 +261,7 @@ class MqttManager(
             // The next stage may already have reopened the session, so sessionOpen is not enough.
             if (connected && (!sessionOpen || generation != currentGeneration())) {
                 Log.d(TAG, "Session ended during connect, discarding the new client")
-                closeQuietly(client)
+                discardClient(client)
                 mqttClient = null
                 return false
             }
@@ -270,23 +274,32 @@ class MqttManager(
             connected
         } catch (e: MqttException) {
             Log.e(TAG, "Failed to connect to ${config.host}:${config.port}", e)
-            closeQuietly(mqttClient)
+            createdClient?.let(::discardClient)
             mqttClient = null
             false
         } catch (e: IllegalArgumentException) {
             Log.e(TAG, "Broker address '${config.host}:${config.port}' is not usable", e)
-            closeQuietly(mqttClient)
+            createdClient?.let(::discardClient)
             mqttClient = null
             false
         }
     }
 
+    // A client that is still connecting refuses close() until disconnect() has forced it
+    // down. That takes a while, so not on the caller's thread.
     @Suppress("TooGenericExceptionCaught")
-    private fun closeQuietly(client: MqttClientInterface?) {
-        try {
-            client?.close()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to close client", e)
+    private fun discardClient(client: MqttClientInterface) {
+        teardownExecutor.execute {
+            try {
+                client.disconnect()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to disconnect client", e)
+            }
+            try {
+                client.close()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to close client", e)
+            }
         }
     }
 
@@ -479,17 +492,7 @@ class MqttManager(
             lastMessage = null
         }
 
-        val client = clientRef.getAndSet(null) ?: return
-
-        teardownExecutor.execute {
-            try {
-                client.disconnect()
-                client.close()
-                Log.d(TAG, "Disconnected and closed client")
-            } catch (e: MqttException) {
-                Log.e(TAG, "Error during disconnect", e)
-            }
-        }
+        clientRef.getAndSet(null)?.let(::discardClient)
     }
 
     private fun currentGeneration() = synchronized(sessionLock) { sessionGeneration }

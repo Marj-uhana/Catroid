@@ -132,6 +132,81 @@ class MqttManagerRecoveryTest {
     }
 
     @Test
+    fun testFailedScheduledReconnectSchedulesAnotherOneWithALongerDelay() {
+        connected()
+        fakeClient.dropConnection()
+        fakeClient.throwOnConnect = true
+
+        scheduler.tasks[0].run()
+
+        assertFalse(manager.isConnected)
+        assertEquals(listOf(1000L, 2000L), scheduler.delays)
+
+        fakeClient.throwOnConnect = false
+        scheduler.tasks[1].run()
+
+        assertTrue(manager.isConnected)
+        assertEquals(2, scheduler.tasks.size)
+    }
+
+    @Test
+    fun testIsNotConnectedWhileTheReconnectIsRunning() {
+        connected()
+        fakeClient.dropConnection()
+        var connectedDuringAttempt: Boolean? = null
+        fakeClient.onConnect = { connectedDuringAttempt = manager.isConnected }
+
+        scheduler.tasks.single().run()
+
+        assertEquals(false, connectedDuringAttempt)
+        assertTrue(manager.isConnected)
+    }
+
+    @Test
+    fun testSuccessfulReconnectResetsTheBackoffDelay() {
+        connected()
+        fakeClient.dropConnection()
+        fakeClient.throwOnConnect = true
+        scheduler.tasks[0].run()
+        fakeClient.throwOnConnect = false
+        scheduler.tasks[1].run()
+
+        fakeClient.dropConnection()
+
+        assertEquals(listOf(1000L, 2000L, 1000L), scheduler.delays)
+    }
+
+    @Test
+    fun testReconnectIsGivenUpAfterTenFailedAttempts() {
+        connected()
+        fakeClient.dropConnection()
+        fakeClient.throwOnConnect = true
+
+        // Bounded, so that a missing limit fails the test instead of looping forever.
+        var next = 0
+        while (next < scheduler.tasks.size && next < 20) {
+            scheduler.tasks[next++].run()
+        }
+
+        assertEquals(10, scheduler.tasks.size)
+        assertFalse(manager.isConnected)
+    }
+
+    @Test
+    fun testScheduledReconnectDoesNothingIfTheConnectionIsAlreadyBack() {
+        connected()
+        fakeClient.dropConnection()
+        assertTrue(manager.reconnectNow())
+        fakeFactory.createCalled = false
+
+        scheduler.tasks.single().run()
+
+        assertFalse(fakeFactory.createCalled)
+        assertTrue(manager.isConnected)
+        assertEquals(1, scheduler.tasks.size)
+    }
+
+    @Test
     fun testDisconnectDoesNotWaitForTheClientBeforeClearingState() {
         connected()
         manager.subscribe(defaultConfig, "home/#")

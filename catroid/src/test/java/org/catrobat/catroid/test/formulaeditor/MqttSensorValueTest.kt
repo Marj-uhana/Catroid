@@ -199,7 +199,7 @@ class MqttSensorValueTest {
     fun `number payload can be used in arithmetic`() {
         connectAndReceive("42")
 
-        val sum = lastMessageFormula(Operators.PLUS, number("1"))
+        val sum = lastMessageComparison(Operators.PLUS, number("1"))
 
         assertEquals(43.0, sum.interpretDouble(scope), DELTA)
     }
@@ -208,8 +208,8 @@ class MqttSensorValueTest {
     fun `number payload equals the same number`() {
         connectAndReceive("42")
 
-        assertTrue(lastMessageFormula(Operators.EQUAL, number("42")).interpretBoolean(scope))
-        assertFalse(lastMessageFormula(Operators.EQUAL, number("43")).interpretBoolean(scope))
+        assertTrue(lastMessageComparison(Operators.EQUAL, number("42")).interpretBoolean(scope))
+        assertFalse(lastMessageComparison(Operators.EQUAL, number("43")).interpretBoolean(scope))
     }
 
     @Test
@@ -218,7 +218,7 @@ class MqttSensorValueTest {
 
         assertEquals(21.5, lastMessageFormula().interpretDouble(scope), DELTA)
         assertTrue(
-            lastMessageFormula(Operators.GREATER_THAN, number("21")).interpretBoolean(scope)
+            lastMessageComparison(Operators.GREATER_THAN, number("21")).interpretBoolean(scope)
         )
     }
 
@@ -226,8 +226,8 @@ class MqttSensorValueTest {
     fun `text payload can be compared with a string`() {
         connectAndReceive("on")
 
-        assertTrue(lastMessageFormula(Operators.EQUAL, string("on")).interpretBoolean(scope))
-        assertFalse(lastMessageFormula(Operators.EQUAL, string("off")).interpretBoolean(scope))
+        assertTrue(lastMessageComparison(Operators.EQUAL, string("on")).interpretBoolean(scope))
+        assertFalse(lastMessageComparison(Operators.EQUAL, string("off")).interpretBoolean(scope))
     }
 
     @Test
@@ -235,7 +235,7 @@ class MqttSensorValueTest {
         connectAndReceive("on")
 
         assertNoNumber(lastMessageFormula())
-        assertNoNumber(lastMessageFormula(Operators.PLUS, number("1")))
+        assertNoNumber(lastMessageComparison(Operators.PLUS, number("1")))
     }
 
     @Test
@@ -243,7 +243,7 @@ class MqttSensorValueTest {
         manager.connect(TEST_CONFIG)
 
         assertNoNumber(lastMessageFormula())
-        assertNoNumber(lastMessageFormula(Operators.PLUS, number("1")))
+        assertNoNumber(lastMessageComparison(Operators.PLUS, number("1")))
     }
 
     @Test
@@ -314,7 +314,7 @@ class MqttSensorValueTest {
 
     private fun lastMessageFormula() = Formula(sensorElement(Sensors.MQTT_LAST_MESSAGE))
 
-    private fun lastMessageFormula(operator: Operators, right: FormulaElement) = Formula(
+    private fun lastMessageComparison(operator: Operators, right: FormulaElement) = Formula(
         FormulaElement(
             FormulaElement.ElementType.OPERATOR,
             operator.name,

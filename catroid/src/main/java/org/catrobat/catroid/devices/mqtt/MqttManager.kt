@@ -254,7 +254,7 @@ class MqttManager(
             val client = clientFactory.create(brokerUrl, resolvedClientId)
             createdClient = client
             mqttClient = client
-            client.setCallback(callbackFor(generation))
+            client.setCallback(callbackFor(generation, client))
             client.connect(buildConnectOptions(config.username, config.password))
             val connected = client.isConnected
             Log.d(TAG, "Connect result for clientId=$resolvedClientId at $brokerUrl: connected=$connected")
@@ -564,7 +564,7 @@ class MqttManager(
 
     // One per client: teardown is asynchronous, so a client can still report after the
     // next session has opened.
-    private fun callbackFor(generation: Int) = object : MqttCallback {
+    private fun callbackFor(generation: Int, client: MqttClientInterface) = object : MqttCallback {
         override fun connectionLost(cause: Throwable?) {
             Log.e(TAG, "Connection lost: ${cause?.message}")
             // Clean session: the broker has forgotten these. desiredSubscriptions still
@@ -577,7 +577,10 @@ class MqttManager(
         }
         override fun messageArrived(topic: String, message: MqttMessage) {
             val received = ReceivedMqttMessage(topic, String(message.payload, Charsets.UTF_8))
-            inSession(generation) { incomingMessages.enqueue(received) }
+            inSession(generation) {
+                // A client given up on can still get its CONNACK and start receiving.
+                if (mqttClient === client) incomingMessages.enqueue(received)
+            }
         }
         override fun deliveryComplete(token: IMqttDeliveryToken?) = Unit
     }

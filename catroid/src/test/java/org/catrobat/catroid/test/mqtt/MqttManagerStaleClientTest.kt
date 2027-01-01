@@ -122,6 +122,27 @@ class MqttManagerStaleClientTest {
     }
 
     @Test
+    fun testClientGivenUpOnDoesNotDeliverIntoTheSessionItWasMadeFor() {
+        firstClient.throwOnConnect = true
+        assertFalse(manager.connect(TEST_CONFIG))
+        assertTrue(manager.connect(TEST_CONFIG))
+        val listener = FakeListener()
+        manager.register("home/a", listener)
+
+        // Its CONNACK arrived after the connect had timed out.
+        firstClient.deliver("home/a", "late")
+        manager.dispatchPendingMessages()
+
+        assertNull(manager.lastMessage)
+        assertEquals(emptyList<Pair<String, String>>(), listener.received)
+
+        secondClient.deliver("home/a", "current")
+        manager.dispatchPendingMessages()
+
+        assertEquals(listOf("home/a" to "current"), listener.received)
+    }
+
+    @Test
     fun testMessageArrivesAfterAReconnectWithinTheSameSession() {
         manager.connect(TEST_CONFIG)
         firstClient.dropConnection()

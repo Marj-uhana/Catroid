@@ -45,6 +45,10 @@ class MqttManager(
         Thread(runnable, "MqttPublish").apply { isDaemon = true }
     },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val reconnectExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "MqttReconnect").apply { isDaemon = true }
+        },
     private val teardownExecutor: Executor = Executor { runnable ->
         Thread(runnable, "MqttDisconnect").apply { isDaemon = true }.start()
     }
@@ -87,11 +91,6 @@ class MqttManager(
 
     @Volatile
     private var autoReconnectEnabled = true
-
-    private val reconnectExecutor: ScheduledExecutorService =
-        Executors.newSingleThreadScheduledExecutor { runnable ->
-            Thread(runnable, "MqttReconnect").apply { isDaemon = true }
-        }
 
     internal val pendingMessageCount: Int get() = incomingMessages.size
 
@@ -211,7 +210,14 @@ class MqttManager(
     }
 
     @Suppress("TooGenericExceptionCaught", "ReturnCount")
-    internal fun establishConnection(config: MqttConnectionConfig): Boolean = synchronized(this) {
+    internal fun establishConnection(
+        config: MqttConnectionConfig,
+        generation: Int = currentGeneration()
+    ): Boolean = synchronized(this) {
+        if (generation != currentGeneration()) {
+            Log.d(TAG, "Request belongs to an ended session, not connecting")
+            return false
+        }
         if (isConnected) return true
         if (!sessionOpen) {
             Log.d(TAG, "Session already ended, not connecting")
@@ -222,7 +228,7 @@ class MqttManager(
             return false
         }
         closeStaleClientIfNeeded()
-        return tryConnect(config)
+        return tryConnect(config, generation)
     }
 
     private fun closeStaleClientIfNeeded() {
@@ -239,10 +245,9 @@ class MqttManager(
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun tryConnect(config: MqttConnectionConfig): Boolean {
+    private fun tryConnect(config: MqttConnectionConfig, generation: Int): Boolean {
         val brokerUrl = buildServerUri(config.host, config.port, config.useTls)
         val resolvedClientId = config.clientId.ifBlank { MqttClient.generateClientId() }
-        val generation = currentGeneration()
         return try {
             val client = clientFactory.create(brokerUrl, resolvedClientId).also { mqttClient = it }
             client.setCallback(callbackFor(generation))
@@ -462,11 +467,11 @@ class MqttManager(
     fun disconnect() {
         sessionOpen = false
         autoReconnectEnabled = false
-        reconnectAttempt = 0
         listeners.clear()
         wildcardFilters.clear()
         synchronized(sessionLock) {
             sessionGeneration++
+            reconnectAttempt = 0
             subscriptions.clear()
             desiredSubscriptions.clear()
             outgoingMessages.clear()
@@ -516,7 +521,7 @@ class MqttManager(
         return delay.coerceAtMost(MAX_BACKOFF_MILLIS)
     }
 
-    internal fun reconnectNow(): Boolean {
+    internal fun reconnectNow(generation: Int = currentGeneration()): Boolean {
         if (!autoReconnectEnabled) {
             Log.d(TAG, "Auto reconnect disabled, skipping reconnect")
             return false
@@ -525,14 +530,19 @@ class MqttManager(
             Log.d(TAG, "No previous configuration, skipping reconnect")
             return false
         }
-        return establishConnection(config)
+        return establishConnection(config, generation)
     }
 
-    private fun scheduleReconnect() {
+    // Bound to the session that lost the connection: a retry left over from it must not
+    // connect the next project with the old configuration.
+    private fun scheduleReconnect(generation: Int) {
         if (!autoReconnectEnabled) {
             return
         }
-        val attempt = reconnectAttempt++
+        var attempt = 0
+        if (!inSession(generation) { attempt = reconnectAttempt++ }) {
+            return
+        }
         if (attempt >= MAX_RECONNECT_ATTEMPTS) {
             Log.e(TAG, "Giving up reconnecting after $attempt attempts")
             return
@@ -540,8 +550,11 @@ class MqttManager(
         val delay = backoffDelayMillis(attempt)
         Log.d(TAG, "Scheduling reconnect attempt ${attempt + 1} in ${delay}ms")
         reconnectExecutor.schedule({
-            if (autoReconnectEnabled && !isConnected && reconnectNow().not()) {
-                scheduleReconnect()
+            if (currentGeneration() != generation) {
+                return@schedule
+            }
+            if (autoReconnectEnabled && !isConnected && reconnectNow(generation).not()) {
+                scheduleReconnect(generation)
             }
         }, delay, TimeUnit.MILLISECONDS)
     }
@@ -554,7 +567,7 @@ class MqttManager(
             // Clean session: the broker has forgotten these. desiredSubscriptions still
             // knows what to restore.
             if (inSession(generation) { subscriptions.clear() }) {
-                scheduleReconnect()
+                scheduleReconnect(generation)
             } else {
                 Log.d(TAG, "Client belongs to an ended session, not reconnecting")
             }

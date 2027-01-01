@@ -36,6 +36,7 @@ import org.catrobat.catroid.formulaeditor.Operators
 import org.catrobat.catroid.formulaeditor.SensorHandler
 import org.catrobat.catroid.formulaeditor.Sensors
 import org.catrobat.catroid.test.MockUtil
+import org.catrobat.catroid.test.mqtt.CapturingScheduler
 import org.catrobat.catroid.test.mqtt.FakeMqttClient
 import org.catrobat.catroid.test.mqtt.FakeMqttClientFactory
 import org.catrobat.catroid.test.mqtt.TEST_CONFIG
@@ -57,8 +58,9 @@ class MqttSensorValueTest {
 
     private val client = FakeMqttClient()
     private var now = RECEIVED_AT_MILLIS
+    private val scheduler = CapturingScheduler()
     private val manager =
-        MqttManager(FakeMqttClientFactory(client), { it.run() }, { now }) { it.run() }
+        MqttManager(FakeMqttClientFactory(client), { it.run() }, { now }, scheduler) { it.run() }
     private lateinit var scope: Scope
 
     @Before
@@ -109,6 +111,22 @@ class MqttSensorValueTest {
         client.dropConnection()
 
         assertEquals(DISCONNECTED, sensorValue(Sensors.MQTT_CONNECTED))
+        assertLastMessage(TOPIC, PAYLOAD, RECEIVED_AT_SECONDS)
+    }
+
+    @Test
+    fun `connected sensor follows a lost and restored connection`() {
+        connectAndReceive(PAYLOAD)
+        now = LATER_MILLIS
+
+        client.dropConnection()
+
+        assertEquals(DISCONNECTED, sensorValue(Sensors.MQTT_CONNECTED))
+        assertLastMessage(TOPIC, PAYLOAD, RECEIVED_AT_SECONDS)
+
+        scheduler.tasks.single().run()
+
+        assertEquals(CONNECTED, sensorValue(Sensors.MQTT_CONNECTED))
         assertLastMessage(TOPIC, PAYLOAD, RECEIVED_AT_SECONDS)
     }
 
@@ -244,6 +262,21 @@ class MqttSensorValueTest {
         assertFalse(condition.interpretBoolean(scope))
 
         manager.connect(TEST_CONFIG)
+
+        assertTrue(condition.interpretBoolean(scope))
+    }
+
+    @Test
+    fun `formula condition follows a lost and restored connection`() {
+        val condition = Formula(sensorElement(Sensors.MQTT_CONNECTED))
+        manager.connect(TEST_CONFIG)
+        assertTrue(condition.interpretBoolean(scope))
+
+        client.dropConnection()
+
+        assertFalse(condition.interpretBoolean(scope))
+
+        scheduler.tasks.single().run()
 
         assertTrue(condition.interpretBoolean(scope))
     }

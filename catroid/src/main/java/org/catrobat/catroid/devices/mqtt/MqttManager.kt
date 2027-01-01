@@ -65,7 +65,7 @@ class MqttManager(
     @Volatile
     private var sessionOpen = true
 
-    // Bumped by disconnect(). Work started in an earlier session (a queued publish, a
+    // Bumped when a session ends. Work started in an earlier session (a queued publish, a
     // subscribe waiting on the broker) checks it under sessionLock before touching
     // shared state, so it cannot leak into the next project. Never held across network I/O.
     private val sessionLock = Any()
@@ -129,14 +129,18 @@ class MqttManager(
 
     internal val registeredTopics: Set<String> get() = listeners.keys.toSet()
 
-    fun register(topic: String, listener: MqttListener) {
+    /** Does nothing if [session] has ended, see [openSession]. */
+    fun register(topic: String, listener: MqttListener, session: Int? = null) {
         if (topic.isBlank()) {
             Log.e(TAG, "Cannot register listener: topic is blank")
             return
         }
-        val added = listeners.computeIfAbsent(topic) { CopyOnWriteArraySet() }.add(listener)
-        if (MqttTopicMatcher.containsWildcard(topic)) {
-            wildcardFilters.add(topic)
+        var added = false
+        inSession(session ?: currentGeneration()) {
+            added = listeners.computeIfAbsent(topic) { CopyOnWriteArraySet() }.add(listener)
+            if (MqttTopicMatcher.containsWildcard(topic)) {
+                wildcardFilters.add(topic)
+            }
         }
         if (added) {
             Log.d(TAG, "Listener registered for '$topic'")
@@ -144,13 +148,15 @@ class MqttManager(
     }
 
     fun unregister(topic: String, listener: MqttListener) {
-        val topicListeners = listeners[topic] ?: return
-        if (topicListeners.remove(listener)) {
-            Log.d(TAG, "Listener unregistered from '$topic'")
-        }
-        if (topicListeners.isEmpty()) {
-            listeners.remove(topic, topicListeners)
-            wildcardFilters.remove(topic)
+        synchronized(sessionLock) {
+            val topicListeners = listeners[topic] ?: return
+            if (topicListeners.remove(listener)) {
+                Log.d(TAG, "Listener unregistered from '$topic'")
+            }
+            if (topicListeners.isEmpty()) {
+                listeners.remove(topic, topicListeners)
+                wildcardFilters.remove(topic)
+            }
         }
     }
 
@@ -205,6 +211,24 @@ class MqttManager(
 
     fun connectFromContext(context: Context) = connect(MqttConnectionConfig.fromContext(context))
 
+    /**
+     * Ends the previous session like [disconnect] does and opens a new one. A stage passes the returned session
+     * on to what it does in the background, which then has no effect once another session has taken over.
+     */
+    fun openSession(): Int {
+        disconnect()
+        return synchronized(sessionLock) {
+            sessionOpen = true
+            autoReconnectEnabled = true
+            sessionGeneration
+        }
+    }
+
+    fun isCurrentSession(session: Int): Boolean = session == currentGeneration()
+
+    /** Connects only while [session] is current and never reopens an ended one. */
+    fun connectSession(config: MqttConnectionConfig, session: Int): Boolean = establishConnection(config, session)
+
     fun connect(config: MqttConnectionConfig): Boolean {
         sessionOpen = true
         autoReconnectEnabled = true
@@ -255,7 +279,11 @@ class MqttManager(
         return try {
             val client = clientFactory.create(brokerUrl, resolvedClientId)
             createdClient = client
-            mqttClient = client
+            // A client of an ended session must not show as the connection of the next one.
+            if (!inSession(generation) { mqttClient = client }) {
+                discardClient(client)
+                return false
+            }
             client.setCallback(callbackFor(generation, client))
             client.connect(buildConnectOptions(config.username, config.password))
             val connected = client.isConnected
@@ -264,7 +292,7 @@ class MqttManager(
             if (connected && (!sessionOpen || generation != currentGeneration())) {
                 Log.d(TAG, "Session ended during connect, discarding the new client")
                 discardClient(client)
-                mqttClient = null
+                clientRef.compareAndSet(client, null)
                 return false
             }
             if (connected) {
@@ -276,13 +304,17 @@ class MqttManager(
             connected
         } catch (e: MqttException) {
             Log.e(TAG, "Failed to connect to ${config.host}:${config.port}", e)
-            createdClient?.let(::discardClient)
-            mqttClient = null
+            createdClient?.let {
+                discardClient(it)
+                clientRef.compareAndSet(it, null)
+            }
             false
         } catch (e: IllegalArgumentException) {
             Log.e(TAG, "Broker address '${config.host}:${config.port}' is not usable", e)
-            createdClient?.let(::discardClient)
-            mqttClient = null
+            createdClient?.let {
+                discardClient(it)
+                clientRef.compareAndSet(it, null)
+            }
             false
         }
     }
@@ -405,7 +437,13 @@ class MqttManager(
     fun subscribeFromContext(context: Context, topic: String, qos: Int = DEFAULT_QOS) =
         subscribe(MqttConnectionConfig.fromContext(context), topic, qos)
 
-    fun subscribe(config: MqttConnectionConfig, topic: String, qos: Int = DEFAULT_QOS): Boolean {
+    /** Does nothing if [session] has ended, see [openSession]. */
+    fun subscribe(
+        config: MqttConnectionConfig,
+        topic: String,
+        qos: Int = DEFAULT_QOS,
+        session: Int? = null
+    ): Boolean {
         if (topic.isBlank()) {
             Log.e(TAG, "Cannot subscribe: topic is blank")
             return false
@@ -418,6 +456,11 @@ class MqttManager(
             Log.e(TAG, "Cannot subscribe: invalid QoS value $qos")
             return false
         }
+        val generation = session ?: currentGeneration()
+        if (!isCurrentSession(generation)) {
+            Log.d(TAG, "Session already ended, not subscribing to '$topic'")
+            return false
+        }
         subscriptions[topic]?.takeIf { isConnected }?.let { existingQos ->
             if (existingQos >= qos) {
                 Log.d(TAG, "Already subscribed to '$topic' with QoS $existingQos, ignoring duplicate")
@@ -425,12 +468,14 @@ class MqttManager(
             }
             Log.d(TAG, "Upgrading '$topic' from QoS $existingQos to $qos")
         }
-        if (!isConnected && !establishConnection(config)) {
+        if (!isConnected && !establishConnection(config, generation)) {
             Log.e(TAG, "Cannot subscribe: connection failed")
             return false
         }
-        val generation = currentGeneration()
-        val client = mqttClient ?: run {
+        // Read together with the session check, so this cannot be the client of a newer session.
+        var sessionClient: MqttClientInterface? = null
+        inSession(generation) { sessionClient = mqttClient }
+        val client = sessionClient ?: run {
             Log.e(TAG, "Cannot subscribe: client is null")
             return false
         }
@@ -480,11 +525,11 @@ class MqttManager(
     }
 
     fun disconnect() {
-        sessionOpen = false
-        autoReconnectEnabled = false
-        listeners.clear()
-        wildcardFilters.clear()
-        synchronized(sessionLock) {
+        val client = synchronized(sessionLock) {
+            sessionOpen = false
+            autoReconnectEnabled = false
+            listeners.clear()
+            wildcardFilters.clear()
             sessionGeneration++
             reconnectAttempt = 0
             subscriptions.clear()
@@ -492,9 +537,10 @@ class MqttManager(
             outgoingMessages.clear()
             incomingMessages.clear()
             lastMessage = null
+            clientRef.getAndSet(null)
         }
 
-        clientRef.getAndSet(null)?.let(::discardClient)
+        client?.let(::discardClient)
     }
 
     private fun currentGeneration() = synchronized(sessionLock) { sessionGeneration }

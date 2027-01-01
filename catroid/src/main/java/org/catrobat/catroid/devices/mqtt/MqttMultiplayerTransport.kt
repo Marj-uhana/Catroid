@@ -42,19 +42,16 @@ class MqttMultiplayerTransport(private val mqttManager: MqttManager) {
         config: MqttConnectionConfig,
         roomId: String,
         senderId: String,
+        session: Int? = null,
         onVariableReceived: (String, String) -> Unit
     ): Boolean {
         if (roomId.isBlank() || senderId.isBlank()) {
             Log.e(TAG, "Cannot start multiplayer transport: room or sender id is blank")
             return false
         }
-        stop()
         val safeSender = sanitiseSegment(senderId)
-        this.config = config
-        this.roomId = sanitiseSegment(roomId)
-        this.senderId = safeSender
-
-        val filter = roomFilter(this.roomId!!)
+        val safeRoom = sanitiseSegment(roomId)
+        val filter = roomFilter(safeRoom)
         val roomListener = MqttListener { topic, payload ->
             val message = parse(topic) ?: return@MqttListener
             if (message.sender == safeSender) {
@@ -62,11 +59,24 @@ class MqttMultiplayerTransport(private val mqttManager: MqttManager) {
             }
             onVariableReceived(message.variable, payload)
         }
-        mqttManager.register(filter, roomListener)
-        listener = roomListener
-        return mqttManager.subscribe(config, filter)
+        // Checked together with taking over, so that a late start of an ended session
+        // cannot stop the room of the next one.
+        synchronized(this) {
+            if (session != null && !mqttManager.isCurrentSession(session)) {
+                Log.d(TAG, "Session already ended, not starting multiplayer transport")
+                return false
+            }
+            stop()
+            this.config = config
+            this.roomId = safeRoom
+            this.senderId = safeSender
+            mqttManager.register(filter, roomListener, session)
+            listener = roomListener
+        }
+        return mqttManager.subscribe(config, filter, session = session)
     }
 
+    @Synchronized
     fun stop() {
         val filter = roomId?.let { roomFilter(it) }
         listener?.let { current ->

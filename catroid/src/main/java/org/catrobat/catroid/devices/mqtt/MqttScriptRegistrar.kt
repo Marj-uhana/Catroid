@@ -30,7 +30,8 @@ import org.catrobat.catroid.content.Project
 
 class MqttScriptRegistrar(
     private val mqttManager: MqttManager,
-    private val config: MqttConnectionConfig
+    private val config: MqttConnectionConfig,
+    private val session: Int? = null
 ) {
 
     // Subscribes before the stage starts: MQTT delivers nothing published before the
@@ -51,8 +52,8 @@ class MqttScriptRegistrar(
                     .forEach { bindMessageToVariables(it, message) }
                 project.fireToAllSprites(EventWrapper(eventId, false))
             }
-            mqttManager.register(topic, dispatcher)
-            if (!mqttManager.subscribe(config, topic)) {
+            mqttManager.register(topic, dispatcher, session)
+            if (!mqttManager.subscribe(config, topic, session = session)) {
                 Log.e(TAG, "Failed to subscribe MQTT script topic '$topic'")
             }
         }

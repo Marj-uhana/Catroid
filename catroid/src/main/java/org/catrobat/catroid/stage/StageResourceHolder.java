@@ -557,15 +557,19 @@ public class StageResourceHolder implements GatherCollisionInformationTask.OnPol
 
 	private void connectMqttBroker() {
 		MqttConnectionConfig config = MqttConnectionConfig.Companion.fromContext(stageActivity);
+		MqttManager mqttManager = get(MqttManager.class);
+		// A stage that a brick finished may not have disconnected yet.
+		int session = mqttManager.openSession();
+		// Stopped after that, so that the connect thread of that stage cannot start it again.
+		get(MqttMultiplayerTransport.class).stop();
+		Project project = ProjectManager.getInstance().getCurrentProject();
 		// Paho's connect blocks until the broker answers or times out, so it must not
 		// run on the UI thread.
 		new Thread(() -> {
-			MqttManager mqttManager = get(MqttManager.class);
-			boolean connected = mqttManager.connect(config);
+			boolean connected = mqttManager.connectSession(config, session);
 			if (connected) {
-				Project project = ProjectManager.getInstance().getCurrentProject();
-				new MqttScriptRegistrar(mqttManager, config).registerScriptsOf(project);
-				startMqttMultiplayer(project, config);
+				new MqttScriptRegistrar(mqttManager, config, session).registerScriptsOf(project);
+				startMqttMultiplayer(project, config, session);
 			}
 			stageActivity.runOnUiThread(() -> {
 				// The user may have left while connecting. A dialog on that stage would crash the app.
@@ -581,7 +585,7 @@ public class StageResourceHolder implements GatherCollisionInformationTask.OnPol
 		}, "MqttConnect").start();
 	}
 
-	private void startMqttMultiplayer(Project project, MqttConnectionConfig config) {
+	private void startMqttMultiplayer(Project project, MqttConnectionConfig config, int session) {
 		if (project.getMultiplayerVariables().isEmpty()) {
 			return;
 		}
@@ -589,7 +593,7 @@ public class StageResourceHolder implements GatherCollisionInformationTask.OnPol
 		String sender = config.getClientId().isEmpty()
 				? Build.MODEL + "-" + android.os.Process.myPid() : config.getClientId();
 
-		get(MqttMultiplayerTransport.class).start(config, room, sender, (name, value) -> {
+		get(MqttMultiplayerTransport.class).start(config, room, sender, session, (name, value) -> {
 			UserVariable variable = project.getMultiplayerVariable(name);
 			if (variable != null) {
 				variable.setValue(value);

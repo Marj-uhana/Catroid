@@ -348,8 +348,9 @@ public class StageActivity extends AndroidApplication implements PermissionHandl
 
 		RaspberryPiService.getInstance().disconnect();
 
-		get(MqttMultiplayerTransport.class).stop();
+		// In this order, so that a connect thread still running cannot start the transport again.
 		get(MqttManager.class).disconnect();
+		get(MqttMultiplayerTransport.class).stop();
 	}
 
 	public static CameraManager getActiveCameraManager() {

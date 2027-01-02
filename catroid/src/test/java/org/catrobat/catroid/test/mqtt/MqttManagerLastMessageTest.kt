@@ -141,7 +141,7 @@ class MqttManagerLastMessageTest {
 
     @Test
     fun testThrowingListenerDoesNotPreventRecording() {
-        manager.register("home/a", MqttListener { _, _ -> throw IllegalStateException() })
+        manager.register("home/a", MqttListener { _, _ -> throw IllegalStateException("listener failed") })
 
         receive("home/a", "1")
 

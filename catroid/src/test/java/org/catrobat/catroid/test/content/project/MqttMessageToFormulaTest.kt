@@ -32,6 +32,7 @@ import org.catrobat.catroid.content.bricks.SetVariableBrick
 import org.catrobat.catroid.content.bricks.WaitUntilBrick
 import org.catrobat.catroid.content.eventids.EventId
 import org.catrobat.catroid.devices.mqtt.MqttManager
+import org.catrobat.catroid.devices.mqtt.MqttMessageQueue
 import org.catrobat.catroid.devices.mqtt.MqttScriptRegistrar
 import org.catrobat.catroid.formulaeditor.Formula
 import org.catrobat.catroid.formulaeditor.FormulaElement
@@ -43,6 +44,7 @@ import org.catrobat.catroid.formulaeditor.UserVariable
 import org.catrobat.catroid.stage.StageActivity
 import org.catrobat.catroid.stage.StageListener
 import org.catrobat.catroid.test.MockUtil
+import org.catrobat.catroid.test.mqtt.FakeListener
 import org.catrobat.catroid.test.mqtt.FakeMqttClient
 import org.catrobat.catroid.test.mqtt.FakeMqttClientFactory
 import org.catrobat.catroid.test.mqtt.TEST_CONFIG
@@ -301,6 +303,98 @@ class MqttMessageToFormulaTest {
         assertTrue("payload was changed", message.value == text)
     }
 
+    @Test
+    fun `more messages in one frame than the queue holds leave the newest one`() {
+        val payload = variable("payload")
+        val message = variable("message")
+        val topic = variable("topic")
+        addSprite(
+            "receiver",
+            receiveScript(
+                "home/#",
+                setVariable(message, sensor(Sensors.MQTT_LAST_MESSAGE)),
+                setVariable(topic, sensor(Sensors.MQTT_LAST_TOPIC))
+            ).apply { payloadVariable = payload }
+        )
+        startStage()
+        val dispatched = FakeListener()
+        manager.register("home/#", dispatched)
+        val count = MqttMessageQueue.DEFAULT_CAPACITY + 50
+
+        repeat(count) { client.deliver("home/$it", "$it") }
+        renderFrames()
+
+        assertEquals((50 until count).map { "home/$it" to "$it" }, dispatched.received)
+        assertEquals("149", payload.value)
+        assertEquals(149.0, message.value)
+        assertEquals("home/149", topic.value)
+    }
+
+    @Test
+    fun `the last of many messages over several frames wins`() {
+        val message = variable("message")
+        addSprite(
+            "receiver",
+            receiveScript(KITCHEN, setVariable(message, joinedMessage()))
+        )
+        startStage()
+
+        repeat(20) { frame ->
+            repeat(30) { client.deliver(KITCHEN, "$frame-$it") }
+            renderFrame()
+        }
+        renderFrames()
+
+        assertEquals("message: 19-29", message.value)
+    }
+
+    @Test
+    fun `two messages of one topic in one frame leave the newer one`() {
+        val payload = variable("payload")
+        val message = variable("message")
+        addSprite(
+            "receiver",
+            receiveScript(KITCHEN, setVariable(message, sensor(Sensors.MQTT_LAST_MESSAGE)))
+                .apply { payloadVariable = payload }
+        )
+        startStage()
+
+        client.deliver(KITCHEN, "older")
+        client.deliver(KITCHEN, "newer")
+        renderFrames()
+
+        assertEquals("newer", payload.value)
+        assertEquals("newer", message.value)
+    }
+
+    @Test
+    fun `scripts of two topics in one frame keep their payload and read the newest message`() {
+        val kitchenPayload = variable("kitchenPayload")
+        val kitchenSensor = variable("kitchenSensor")
+        val garagePayload = variable("garagePayload")
+        val garageSensor = variable("garageSensor")
+        addSprite(
+            "kitchen",
+            receiveScript(KITCHEN, setVariable(kitchenSensor, sensor(Sensors.MQTT_LAST_MESSAGE)))
+                .apply { payloadVariable = kitchenPayload }
+        )
+        addSprite(
+            "garage",
+            receiveScript(GARAGE, setVariable(garageSensor, sensor(Sensors.MQTT_LAST_MESSAGE)))
+                .apply { payloadVariable = garagePayload }
+        )
+        startStage()
+
+        client.deliver(KITCHEN, "warm")
+        client.deliver(GARAGE, "open")
+        renderFrames()
+
+        assertEquals("warm", kitchenPayload.value)
+        assertEquals("open", garagePayload.value)
+        assertEquals("open", kitchenSensor.value)
+        assertEquals("open", garageSensor.value)
+    }
+
     private fun variable(name: String) =
         UserVariable(name, UNSET).also { project.addUserVariable(it) }
 
@@ -356,6 +450,7 @@ class MqttMessageToFormulaTest {
 
     private companion object {
         const val KITCHEN = "home/kitchen"
+        const val GARAGE = "home/garage"
         const val UNSET = "unset"
         const val RECEIVED_AT_MILLIS = 1_767_000_000_999L
         const val RECEIVED_AT_SECONDS = 1_767_000_000.0

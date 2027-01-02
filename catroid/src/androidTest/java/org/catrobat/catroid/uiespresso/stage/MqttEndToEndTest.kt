@@ -32,7 +32,11 @@ import org.catrobat.catroid.content.Project
 import org.catrobat.catroid.content.Sprite
 import org.catrobat.catroid.content.StartScript
 import org.catrobat.catroid.content.bricks.PublishMqttMessageBrick
+import org.catrobat.catroid.content.bricks.SetVariableBrick
 import org.catrobat.catroid.content.bricks.WhenMqttMessageReceivedBrick
+import org.catrobat.catroid.formulaeditor.Formula
+import org.catrobat.catroid.formulaeditor.FormulaElement
+import org.catrobat.catroid.formulaeditor.Sensors
 import org.catrobat.catroid.formulaeditor.UserVariable
 import org.catrobat.catroid.stage.StageActivity
 import org.catrobat.catroid.test.utils.TestUtils
@@ -60,6 +64,10 @@ class MqttEndToEndTest {
     private lateinit var sprite: Sprite
     private lateinit var receivedPayload: UserVariable
     private lateinit var receivedTopic: UserVariable
+    private lateinit var sensorMessage: UserVariable
+    private lateinit var sensorTopic: UserVariable
+    private lateinit var sensorTime: UserVariable
+    private lateinit var sensorConnected: UserVariable
     private val probes = mutableListOf<MqttClient>()
     private val publishDelivered = CountDownLatch(1)
     private var publishedPayload: String? = null
@@ -138,7 +146,34 @@ class MqttEndToEndTest {
         assertEquals("$WILDCARD_ROOT/kitchen/light", receivedTopic.value)
     }
 
-    private fun waitForVariable(variable: UserVariable, expected: String): Boolean {
+    @Test
+    fun testReceiveScriptReadsMqttSensorsInFormulas() {
+        // The start script publishes once the stage runs, so all topics are subscribed by then.
+        assertTrue(publishDelivered.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val publisher = newProbe("probe-sensors")
+        val secondsBeforePublish = System.currentTimeMillis() / 1000
+
+        publisher.publish(
+            SENSOR_TOPIC,
+            MqttMessage("23.5".toByteArray(Charsets.UTF_8)).apply { qos = 1 }
+        )
+
+        // The connected sensor is read by the last brick of the script.
+        assertTrue(
+            "Receive script did not evaluate the sensors within ${TIMEOUT_SECONDS}s",
+            waitForVariable(sensorConnected, true)
+        )
+        val secondsAfterReceive = System.currentTimeMillis() / 1000
+        assertEquals(23.5, sensorMessage.value)
+        assertEquals(SENSOR_TOPIC, sensorTopic.value)
+        val time = sensorTime.value as Double
+        assertTrue(
+            "Time $time is not between $secondsBeforePublish and $secondsAfterReceive",
+            time >= secondsBeforePublish && time <= secondsAfterReceive
+        )
+    }
+
+    private fun waitForVariable(variable: UserVariable, expected: Any): Boolean {
         val deadline = System.currentTimeMillis() + TIMEOUT_SECONDS * 1000
         while (System.currentTimeMillis() < deadline) {
             if (variable.value == expected) {
@@ -176,12 +211,21 @@ class MqttEndToEndTest {
         receivedTopic = UserVariable("receivedTopic", "")
         project.addUserVariable(receivedPayload)
         project.addUserVariable(receivedTopic)
+        sensorMessage = UserVariable("sensorMessage", "")
+        sensorTopic = UserVariable("sensorTopic", "")
+        sensorTime = UserVariable("sensorTime", "")
+        sensorConnected = UserVariable("sensorConnected", "")
+        project.addUserVariable(sensorMessage)
+        project.addUserVariable(sensorTopic)
+        project.addUserVariable(sensorTime)
+        project.addUserVariable(sensorConnected)
 
         UiTestUtils.getDefaultTestScript(project)
             .addBrick(PublishMqttMessageBrick(PUBLISHED_MESSAGE, OUTGOING_TOPIC))
 
         sprite.addScript(receiveScript(INCOMING_TOPIC))
         sprite.addScript(receiveScript("$WILDCARD_ROOT/#"))
+        sprite.addScript(sensorScript())
 
         ProjectManager.getInstance().currentProject = project
     }
@@ -191,6 +235,19 @@ class MqttEndToEndTest {
         it.topicVariable = receivedTopic
         it.scriptBrick = WhenMqttMessageReceivedBrick(it)
     }
+
+    private fun sensorScript() = MqttScript(SENSOR_TOPIC).also {
+        it.scriptBrick = WhenMqttMessageReceivedBrick(it)
+        it.addBrick(setFromSensor(sensorMessage, Sensors.MQTT_LAST_MESSAGE))
+        it.addBrick(setFromSensor(sensorTopic, Sensors.MQTT_LAST_TOPIC))
+        it.addBrick(setFromSensor(sensorTime, Sensors.MQTT_LAST_MESSAGE_TIME))
+        it.addBrick(setFromSensor(sensorConnected, Sensors.MQTT_CONNECTED))
+    }
+
+    private fun setFromSensor(variable: UserVariable, sensor: Sensors) = SetVariableBrick(
+        Formula(FormulaElement(FormulaElement.ElementType.SENSOR, sensor.name, null)),
+        variable
+    )
 
     private fun assumeBrokerReachable() {
         try {
@@ -221,6 +278,7 @@ class MqttEndToEndTest {
         private const val OUTGOING_TOPIC = "catrobat/e2e/out"
         private const val INCOMING_TOPIC = "catrobat/e2e/cmd"
         private const val WILDCARD_ROOT = "catrobat/e2e/home"
+        private const val SENSOR_TOPIC = "catrobat/e2e/sensors"
         private const val PUBLISHED_MESSAGE = "hello-from-catroid"
         private const val TIMEOUT_SECONDS = 15L
         private const val POLL_INTERVAL_MILLIS = 100L

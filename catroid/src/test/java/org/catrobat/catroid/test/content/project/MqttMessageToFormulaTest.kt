@@ -1,0 +1,243 @@
+/*
+ * Catroid: An on-device visual programming system for Android devices
+ * Copyright (C) 2010-2026 The Catrobat Team
+ * (<http://developer.catrobat.org/credits>)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as
+ * published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * An additional term exception under section 7 of the GNU Affero
+ * General Public License, version 3, is available at
+ * http://developer.catrobat.org/license_additional_term
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package org.catrobat.catroid.test.content.project
+
+import org.catrobat.catroid.ProjectManager
+import org.catrobat.catroid.content.MqttScript
+import org.catrobat.catroid.content.Project
+import org.catrobat.catroid.content.Script
+import org.catrobat.catroid.content.Sprite
+import org.catrobat.catroid.content.StartScript
+import org.catrobat.catroid.content.bricks.SetVariableBrick
+import org.catrobat.catroid.content.bricks.WaitUntilBrick
+import org.catrobat.catroid.content.eventids.EventId
+import org.catrobat.catroid.devices.mqtt.MqttManager
+import org.catrobat.catroid.devices.mqtt.MqttScriptRegistrar
+import org.catrobat.catroid.formulaeditor.Formula
+import org.catrobat.catroid.formulaeditor.FormulaElement
+import org.catrobat.catroid.formulaeditor.FormulaElement.ElementType
+import org.catrobat.catroid.formulaeditor.Functions
+import org.catrobat.catroid.formulaeditor.Operators
+import org.catrobat.catroid.formulaeditor.Sensors
+import org.catrobat.catroid.formulaeditor.UserVariable
+import org.catrobat.catroid.stage.StageActivity
+import org.catrobat.catroid.stage.StageListener
+import org.catrobat.catroid.test.MockUtil
+import org.catrobat.catroid.test.mqtt.FakeMqttClient
+import org.catrobat.catroid.test.mqtt.FakeMqttClientFactory
+import org.catrobat.catroid.test.mqtt.TEST_CONFIG
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.JUnit4
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+
+@RunWith(JUnit4::class)
+class MqttMessageToFormulaTest {
+
+    private val client = FakeMqttClient()
+    private val manager =
+        MqttManager(FakeMqttClientFactory(client), { it.run() }, { RECEIVED_AT_MILLIS }) { it.run() }
+    private lateinit var project: Project
+    private var previousStageListener: StageListener? = null
+
+    @Before
+    fun setUp() {
+        stopKoin()
+        startKoin { modules(module { single { manager } }) }
+        previousStageListener = StageActivity.stageListener
+        StageActivity.stageListener = null
+
+        project = Project(MockUtil.mockContextForProject(), "Project")
+        ProjectManager.getInstance().currentProject = project
+        ProjectManager.getInstance().currentlyEditedScene = project.defaultScene
+        manager.connect(TEST_CONFIG)
+    }
+
+    @After
+    fun tearDown() {
+        manager.disconnect()
+        stopKoin()
+        StageActivity.stageListener = previousStageListener
+        ProjectManager.getInstance().currentProject = null
+        ProjectManager.getInstance().resetProjectManager()
+    }
+
+    @Test
+    fun `receive script sets variables from message, topic and time`() {
+        val message = variable("message")
+        val topic = variable("topic")
+        val time = variable("time")
+        addSprite(
+            "receiver",
+            receiveScript(
+                KITCHEN,
+                setVariable(message, joinedMessage()),
+                setVariable(topic, sensor(Sensors.MQTT_LAST_TOPIC)),
+                setVariable(time, sensor(Sensors.MQTT_LAST_MESSAGE_TIME))
+            )
+        )
+        startStage()
+
+        receive(KITCHEN, "hello")
+
+        assertEquals("message: hello", message.value)
+        assertEquals(KITCHEN, topic.value)
+        assertEquals(RECEIVED_AT_SECONDS, time.value)
+    }
+
+    @Test
+    fun `numeric payload is a number in the arithmetic of the receive script`() {
+        val sum = variable("sum")
+        val lastMessagePlusOne = FormulaElement(
+            ElementType.OPERATOR,
+            Operators.PLUS.name,
+            null,
+            sensor(Sensors.MQTT_LAST_MESSAGE),
+            FormulaElement(ElementType.NUMBER, "1", null)
+        )
+        addSprite("receiver", receiveScript(KITCHEN, setVariable(sum, lastMessagePlusOne)))
+        startStage()
+
+        receive(KITCHEN, "41.5")
+
+        assertEquals(42.5, sum.value)
+    }
+
+    @Test
+    fun `a later message updates the variable`() {
+        val message = variable("message")
+        addSprite(
+            "receiver",
+            receiveScript(KITCHEN, setVariable(message, sensor(Sensors.MQTT_LAST_MESSAGE)))
+        )
+        startStage()
+        receive(KITCHEN, "first")
+        assertEquals("first", message.value)
+
+        receive(KITCHEN, "second")
+
+        assertEquals("second", message.value)
+    }
+
+    @Test
+    fun `wildcard receive script reads the concrete topic`() {
+        val topic = variable("topic")
+        addSprite(
+            "receiver",
+            receiveScript("home/#", setVariable(topic, sensor(Sensors.MQTT_LAST_TOPIC)))
+        )
+        startStage()
+
+        receive("home/kitchen/light", "on")
+
+        assertEquals("home/kitchen/light", topic.value)
+    }
+
+    @Test
+    fun `script of another sprite reads a message of a topic it does not listen on`() {
+        val seen = variable("seen")
+        val otherReceived = variable("otherReceived")
+        addSprite("receiver", receiveScript(KITCHEN))
+        addSprite(
+            "watcher",
+            StartScript().apply {
+                addBrick(WaitUntilBrick(Formula(sensor(Sensors.MQTT_LAST_MESSAGE_TIME))))
+                addBrick(setVariable(seen, joinedMessage()))
+            }
+        )
+        addSprite(
+            "bystander",
+            receiveScript(
+                "home/garage",
+                setVariable(otherReceived, sensor(Sensors.MQTT_LAST_MESSAGE))
+            )
+        )
+        startStage()
+        renderFrames()
+        assertEquals(UNSET, seen.value)
+
+        receive(KITCHEN, "hello")
+
+        assertEquals("message: hello", seen.value)
+        assertEquals(UNSET, otherReceived.value)
+    }
+
+    private fun variable(name: String) =
+        UserVariable(name, UNSET).also { project.addUserVariable(it) }
+
+    private fun addSprite(name: String, script: Script) {
+        val sprite = Sprite(name)
+        sprite.addScript(script)
+        project.defaultScene.addSprite(sprite)
+    }
+
+    private fun receiveScript(topic: String, vararg bricks: SetVariableBrick) =
+        MqttScript(topic).apply { bricks.forEach { addBrick(it) } }
+
+    private fun setVariable(variable: UserVariable, formula: FormulaElement) =
+        SetVariableBrick(Formula(formula), variable)
+
+    private fun sensor(sensor: Sensors) = FormulaElement(ElementType.SENSOR, sensor.name, null)
+
+    private fun joinedMessage() = FormulaElement(
+        ElementType.FUNCTION,
+        Functions.JOIN.name,
+        null,
+        FormulaElement(ElementType.STRING, "message: ", null),
+        sensor(Sensors.MQTT_LAST_MESSAGE)
+    )
+
+    // The order of a stage start: subscribe the scripts, then create and start the threads.
+    private fun startStage() {
+        MqttScriptRegistrar(manager, TEST_CONFIG).registerScriptsOf(project)
+        project.defaultScene.spriteList.forEach { it.initializeEventThreads(EventId.START) }
+    }
+
+    // What the render thread does in each frame.
+    private fun renderFrame() {
+        manager.dispatchPendingMessages()
+        project.defaultScene.spriteList.forEach { it.look.act(FRAME_SECONDS) }
+    }
+
+    private fun receive(topic: String, payload: String) {
+        client.deliver(topic, payload)
+        renderFrames()
+    }
+
+    // A script executes one brick per frame.
+    private fun renderFrames() = repeat(FRAMES_PER_SCRIPT) { renderFrame() }
+
+    private companion object {
+        const val KITCHEN = "home/kitchen"
+        const val UNSET = "unset"
+        const val RECEIVED_AT_MILLIS = 1_767_000_000_999L
+        const val RECEIVED_AT_SECONDS = 1_767_000_000.0
+        const val FRAME_SECONDS = 1f
+        const val FRAMES_PER_SCRIPT = 5
+    }
+}

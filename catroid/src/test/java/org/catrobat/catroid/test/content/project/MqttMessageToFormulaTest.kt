@@ -48,6 +48,7 @@ import org.catrobat.catroid.test.mqtt.FakeMqttClientFactory
 import org.catrobat.catroid.test.mqtt.TEST_CONFIG
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -187,6 +188,119 @@ class MqttMessageToFormulaTest {
         assertEquals(UNSET, otherReceived.value)
     }
 
+    @Test
+    fun `empty payload runs the receive script with empty text, topic and time`() {
+        val payload = variable("payload")
+        val message = variable("message")
+        val topic = variable("topic")
+        val time = variable("time")
+        addSprite(
+            "receiver",
+            receiveScript(
+                KITCHEN,
+                setVariable(message, sensor(Sensors.MQTT_LAST_MESSAGE)),
+                setVariable(topic, sensor(Sensors.MQTT_LAST_TOPIC)),
+                setVariable(time, sensor(Sensors.MQTT_LAST_MESSAGE_TIME))
+            ).apply { payloadVariable = payload }
+        )
+        startStage()
+
+        receive(KITCHEN, "")
+
+        assertEquals("", payload.value)
+        assertEquals("", message.value)
+        assertEquals(KITCHEN, topic.value)
+        assertEquals(RECEIVED_AT_SECONDS, time.value)
+    }
+
+    @Test
+    fun `empty payload replaces the previous message`() {
+        val payload = variable("payload")
+        val message = variable("message")
+        addSprite(
+            "receiver",
+            receiveScript(KITCHEN, setVariable(message, sensor(Sensors.MQTT_LAST_MESSAGE)))
+                .apply { payloadVariable = payload }
+        )
+        startStage()
+        receive(KITCHEN, "first")
+        assertEquals("first", message.value)
+
+        receive(KITCHEN, "")
+
+        assertEquals("", payload.value)
+        assertEquals("", message.value)
+    }
+
+    @Test
+    fun `umlauts, emoji and a multi byte topic arrive unchanged`() {
+        val multiByteTopic = "haus/k\u00fcche/\u6e29\u5ea6/\uD83C\uDF21"
+        val text = "Gr\u00fc\u00dfe \uD83D\uDE00"
+        val payload = variable("payload")
+        val boundTopic = variable("boundTopic")
+        val message = variable("message")
+        val topic = variable("topic")
+        val length = variable("length")
+        addSprite(
+            "receiver",
+            receiveScript(
+                multiByteTopic,
+                setVariable(message, sensor(Sensors.MQTT_LAST_MESSAGE)),
+                setVariable(topic, sensor(Sensors.MQTT_LAST_TOPIC)),
+                setVariable(length, lengthOfMessage())
+            ).apply {
+                payloadVariable = payload
+                topicVariable = boundTopic
+            }
+        )
+        startStage()
+
+        receive(multiByteTopic, text)
+
+        assertEquals(text, payload.value)
+        assertEquals(text, message.value)
+        assertEquals(multiByteTopic, boundTopic.value)
+        assertEquals(multiByteTopic, topic.value)
+        // Like for every string, an emoji outside the BMP counts twice.
+        assertEquals(8.0, length.value)
+    }
+
+    @Test
+    fun `bytes which are no UTF-8 become replacement characters`() {
+        val message = variable("message")
+        addSprite(
+            "receiver",
+            receiveScript(KITCHEN, setVariable(message, sensor(Sensors.MQTT_LAST_MESSAGE)))
+        )
+        startStage()
+
+        client.deliverBytes(KITCHEN, byteArrayOf(0x61, 0xFF.toByte(), 0x62, 0x80.toByte()))
+        renderFrames()
+
+        assertEquals("a\uFFFDb\uFFFD", message.value)
+    }
+
+    @Test
+    fun `payload of one megabyte arrives complete`() {
+        val text = "0123456789abcdef".repeat(ONE_MEGABYTE / 16)
+        val message = variable("message")
+        val length = variable("length")
+        addSprite(
+            "receiver",
+            receiveScript(
+                KITCHEN,
+                setVariable(message, sensor(Sensors.MQTT_LAST_MESSAGE)),
+                setVariable(length, lengthOfMessage())
+            )
+        )
+        startStage()
+
+        receive(KITCHEN, text)
+
+        assertEquals(ONE_MEGABYTE.toDouble(), length.value)
+        assertTrue("payload was changed", message.value == text)
+    }
+
     private fun variable(name: String) =
         UserVariable(name, UNSET).also { project.addUserVariable(it) }
 
@@ -210,6 +324,14 @@ class MqttMessageToFormulaTest {
         null,
         FormulaElement(ElementType.STRING, "message: ", null),
         sensor(Sensors.MQTT_LAST_MESSAGE)
+    )
+
+    private fun lengthOfMessage() = FormulaElement(
+        ElementType.FUNCTION,
+        Functions.LENGTH.name,
+        null,
+        sensor(Sensors.MQTT_LAST_MESSAGE),
+        null
     )
 
     // The order of a stage start: subscribe the scripts, then create and start the threads.
@@ -239,5 +361,6 @@ class MqttMessageToFormulaTest {
         const val RECEIVED_AT_SECONDS = 1_767_000_000.0
         const val FRAME_SECONDS = 1f
         const val FRAMES_PER_SCRIPT = 5
+        const val ONE_MEGABYTE = 1024 * 1024
     }
 }
